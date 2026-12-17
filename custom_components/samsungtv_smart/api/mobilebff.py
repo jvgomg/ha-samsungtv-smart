@@ -110,12 +110,12 @@ def picture_mode_ocf(setting_id: str) -> str:
     "This function isn't available", while ``MovieHDR`` was accepted.
     """
     base = setting_id
-    suffix = len(_SETTING_ID_HDR_SUFFIX)
+    suffix_len = len(_SETTING_ID_HDR_SUFFIX)
     if (
-        len(setting_id) > suffix
-        and setting_id[-suffix:].lower() == _SETTING_ID_HDR_SUFFIX
+        len(setting_id) > suffix_len
+        and setting_id[-suffix_len:].lower() == _SETTING_ID_HDR_SUFFIX
     ):
-        base = setting_id[:-suffix]
+        base = setting_id[:-suffix_len]
     return _OCF_BY_SETTING_ID.get(base, base)
 
 
