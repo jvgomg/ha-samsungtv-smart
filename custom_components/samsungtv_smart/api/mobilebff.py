@@ -45,6 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 CHANNEL = "com.samsung.tv.mobilebff"
 EVENT = "/sec/tv/appdata/mobilebff"
 PICTURE_MODE_LAYER = "s/setting.layer.picturemode"
+SOUND_OUTPUT_LAYER = "s/setting.layer.soundoutput"
 
 # Seconds to wait for ms.channel.connect after the socket opens.
 CONNECT_TIMEOUT = 10
@@ -172,6 +173,29 @@ def picture_mode_from_message(message: Any) -> PictureModeLayer | None:
         parsed = parse_picture_mode_layer(layer)
         if parsed is not None:
             return parsed
+    return None
+
+
+def parse_sound_output(layer: Any) -> str | None:
+    """The name of the sound output in use; None when the layer is not it.
+
+    Measured on a 2023 S90C (QE65S90C, 23_PTM_QD_T09) with a soundbar on
+    HDMI-eARC: the sound output layer has one element, title "Sound Output",
+    whose ``subTitle`` is the output in use, "Q-Series Soundbar(HDMI-eARC)",
+    spelled exactly like the ``deviceName`` IP Control's
+    ``externalSpeakerControl`` lists. The tiles under it (TV Speaker,
+    Q-Symphony, Q-Series Soundbar(HDMI-eARC)) all carried
+    ``is_selected: "false"``, so the ``subTitle`` is the only marker.
+    """
+    if not isinstance(layer, dict) or layer.get("id") != SOUND_OUTPUT_LAYER:
+        return None
+    for element in layer.get("elements") or ():
+        if not isinstance(element, dict):
+            continue
+        name = element.get("subTitle")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+        return None
     return None
 
 
@@ -509,6 +533,8 @@ class SamsungMobileBFF:
         self._pending: dict[str, asyncio.Future] = {}
         self.picture_modes: PictureModeLayer | None = None
         self.layers: dict[str, SettingLayer] = {}
+        # Name of the sound output in use (see parse_sound_output).
+        self.sound_output: str | None = None
         self.sources: tuple[ExtSource, ...] = ()
         # Seeded from the on-disk cache so the home-screen apps are a source
         # list the instant the entry loads, even with the TV in Art Mode or off
@@ -577,8 +603,9 @@ class SamsungMobileBFF:
             if not future.done():
                 future.cancel()
         self._pending.clear()
-        changed = bool(self.layers or self.sources)
+        changed = bool(self.layers or self.sources or self.sound_output)
         self.layers = {}
+        self.sound_output = None
         self.sources = ()
         # The app list is kept: it describes what is installed, not what is
         # on screen, and the media player builds its app sources from it once.
@@ -594,6 +621,7 @@ class SamsungMobileBFF:
         if replace:
             # A full read without a picture-mode layer means there is none now.
             self.picture_modes = None
+        sound_output = None if replace else self.sound_output
         parsed_layers = []
         for raw in layers:
             parsed = parse_setting_layer(raw)
@@ -603,8 +631,13 @@ class SamsungMobileBFF:
             picture = parse_picture_mode_layer(raw)
             if picture is not None:
                 self.picture_modes = picture
-        changed = new != self.layers
+            if isinstance(raw, dict) and raw.get("id") == SOUND_OUTPUT_LAYER:
+                sound_output = parse_sound_output(raw)
+        # The sound output's tiles do not change with the output in use, so
+        # its name is compared on its own.
+        changed = new != self.layers or sound_output != self.sound_output
         self.layers = new
+        self.sound_output = sound_output
         for parsed in parsed_layers:
             for listener in list(self._layer_listeners):
                 try:
