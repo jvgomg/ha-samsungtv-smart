@@ -1227,7 +1227,7 @@ class SamsungTVSmartOAuth2FlowHandler(
 
         # Update the entry data only; the update listener schedules the reload
         # (combining an in-flow reload with an update listener is deprecated).
-        retitle = (
+        entry_updates = (
             self._retitle(entry, updates[CONF_AUTH_METHOD])
             if CONF_AUTH_METHOD in updates
             else {}
@@ -1236,8 +1236,8 @@ class SamsungTVSmartOAuth2FlowHandler(
         # the entities of such an entry are registered under the entry id, so
         # taking the TV's id now would register every one of them again.
         if entry.unique_id == entry.data[CONF_HOST]:
-            retitle["unique_id"] = self._host
-        return self.async_update_and_abort(entry, data_updates=updates, **retitle)
+            entry_updates["unique_id"] = self._host
+        return self.async_update_and_abort(entry, data_updates=updates, **entry_updates)
 
     @staticmethod
     def _retitle(entry: ConfigEntry, auth_method: str) -> dict[str, str]:
