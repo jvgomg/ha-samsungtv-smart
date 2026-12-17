@@ -189,13 +189,15 @@ def parse_sound_output(layer: Any) -> str | None:
     """
     if not isinstance(layer, dict) or layer.get("id") != SOUND_OUTPUT_LAYER:
         return None
-    for element in layer.get("elements") or ():
-        if not isinstance(element, dict):
-            continue
-        name = element.get("subTitle")
-        if isinstance(name, str) and name.strip():
-            return name.strip()
+    # The layer has one element, and only the first is read.
+    element = next(
+        (e for e in layer.get("elements") or () if isinstance(e, dict)), None
+    )
+    if element is None:
         return None
+    name = element.get("subTitle")
+    if isinstance(name, str) and name.strip():
+        return name.strip()
     return None
 
 
@@ -952,6 +954,15 @@ class SamsungMobileBFF:
             await self._send("get.extsources")
         except (ConnectionError, aiohttp.ClientError, RuntimeError):
             pass
+
+    async def async_read_settings(self) -> bool:
+        """Read the quick settings again; True once the TV has answered.
+
+        The answer is applied (and the listeners told of a change) before this
+        returns. For a setting the TV may not push when it changes: the sound
+        output's push is not measured on the S90C (QE65S90C, 23_PTM_QD_T09).
+        """
+        return await self._request("get.settings.data") is not None
 
     def find_source(self, *names: str) -> ExtSource | None:
         """The input whose short id (``HDMI3``) or title matches one of names."""

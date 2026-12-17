@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import time
+from typing import NamedTuple
 
 from homeassistant.components.select import SCAN_INTERVAL, SelectEntity
 from homeassistant.config_entries import ConfigEntry
@@ -1520,6 +1521,13 @@ class SamsungTVIPControlPictureModeSelect(_SharedIPSelect):
 _SPEAKER_BASE_OPTIONS = ("Internal", "AudioOut/Optical")
 
 
+class _OutputSetFromHA(NamedTuple):
+    """A device selected from HA, and what the channel named just before."""
+
+    named_before: str  # the output name the channel gave before the switch
+    device: str  # the device switched to
+
+
 class SamsungTVIPControlSpeakerSelect(_SharedIPSelect):
     """Speaker output select via IP Control (local).
 
@@ -1545,9 +1553,11 @@ class SamsungTVIPControlSpeakerSelect(_SharedIPSelect):
     _quick_settings_unsub: Callable[[], None] | None = None
     # The output name the quick-settings channel last gave this entity.
     _quick_output_seen: str | None = None
-    # (name on the channel before the switch, device switched to): a device
-    # selected from HA stands until the channel names something else.
-    _output_set_from_ha: tuple[str, str] | None = None
+    # A device selected from HA stands until the channel names something else,
+    # or until a read of the channel made after the switch has answered.
+    _output_set_from_ha: _OutputSetFromHA | None = None
+    # Counts the switches made from HA, so a read can tell it began after one.
+    _output_set_count = 0
 
     def __init__(
         self,
@@ -1657,11 +1667,13 @@ class SamsungTVIPControlSpeakerSelect(_SharedIPSelect):
                     and named_before != option
                     and self._quick_output_name() == named_before
                 ):
-                    self._output_set_from_ha = (named_before, option)
+                    self._output_set_from_ha = _OutputSetFromHA(named_before, option)
+                self._output_set_count += 1
             elif option in _SPEAKER_BASE_OPTIONS:
                 revision = self._begin_shared_write()
                 await client.async_set_speaker_select(option)
                 self._output_set_from_ha = None
+                self._output_set_count += 1
             else:
                 # The bare "External" placeholder (device list empty) — there
                 # is no target to switch to.
@@ -1814,9 +1826,36 @@ class SamsungTVIPControlSpeakerSelect(_SharedIPSelect):
         if self._discovery_task is None or self._discovery_task.done():
             self._discovery_task = self.hass.async_create_task(self._async_discover())
 
+    def _output_needs_the_channel(self) -> bool:
+        """True while the output in use is a device only the channel can name."""
+        return (
+            len(self._external_devices) > 1
+            and self._attr_current_option not in _SPEAKER_BASE_OPTIONS
+        )
+
+    async def _read_quick_output(self) -> None:
+        """Read the output's name from the channel, in case it was not pushed.
+
+        A fresh read also ends the hold of a switch made from HA, unless
+        another switch was made while the read was on the wire.
+        """
+        client = self._quick_settings_client()
+        if client is None or not client.connected:
+            return
+        if not self._output_needs_the_channel() or not self._normal_viewing():
+            return
+        switches = self._output_set_count
+        if not await client.async_read_settings():
+            return
+        if self._output_set_count == switches:
+            self._output_set_from_ha = None
+        self._quick_output_seen = self._quick_output_name()
+        self._follow_channel()
+
     async def _async_discover(self) -> None:
         before = self._visible_value()
         await self._refresh_output(force_getter=False, discover=True)
+        await self._read_quick_output()
         if not self._shared_removed and before != self._visible_value():
             self.async_write_ha_state()
 
@@ -1867,9 +1906,9 @@ class SamsungTVIPControlSpeakerSelect(_SharedIPSelect):
         """
         name = self._quick_output_name()
         pending = self._output_set_from_ha
-        if pending is not None and name == pending[0]:
+        if pending is not None and name == pending.named_before:
             # The channel has not followed a switch made from here yet.
-            name = pending[1]
+            name = pending.device
         return name if name in self._external_devices else None
 
     @callback
@@ -1882,13 +1921,20 @@ class SamsungTVIPControlSpeakerSelect(_SharedIPSelect):
             return
         self._quick_output_seen = name
         pending = self._output_set_from_ha
-        if pending is not None and name != pending[0]:
+        if pending is not None and name != pending.named_before:
             self._output_set_from_ha = None
+        self._follow_channel()
+
+    def _follow_channel(self) -> None:
+        """Show the output the channel names, when the select can resolve it."""
         if not self._attr_available or not self._normal_viewing():
             return
         before = self._visible_value()
-        if name in self._external_devices:
-            # Pushed within a second of the change, ahead of the status poll.
+        if (name := self._named_external_device()) is not None:
+            # Measured on a Frame 2024 for other settings: pushed within a
+            # second of the change, ahead of the status poll. Not measured for
+            # the sound output on the S90C (QE65S90C, 23_PTM_QD_T09), which is
+            # why discovery also reads the channel again.
             self._apply_speaker_value(name)
         elif (raw := getattr(self, "_last_speaker_raw", None)) is not None:
             self._apply_speaker_value(raw)

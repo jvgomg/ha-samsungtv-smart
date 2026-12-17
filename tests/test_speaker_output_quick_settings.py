@@ -255,3 +255,106 @@ async def test_removal_stops_listening_to_the_channel(setup_select):  # noqa: F8
     entity, _, client = await _s90c_select(setup_select)
     await entity.async_will_remove_from_hass()
     assert client._listeners == []
+
+
+# --- a name that is never pushed ---------------------------------------------
+#
+# That this TV pushes event.setting.update for the sound output layer is not
+# measured (a Frame 2024 does for the settings that were), so the name is read
+# again on the select's discovery cadence while it has to resolve "External".
+
+
+def _answering(client, in_use):
+    """Make the channel answer get.settings.data with ``in_use`` named."""
+    asked = []
+
+    async def request(request, params=None, timeout=5):
+        asked.append(request)
+        client._handle(_settings(in_use[0]))
+        return {"response": []}
+
+    client._request = request
+    return asked
+
+
+async def test_the_channel_can_be_asked_for_its_settings_again():
+    client = _client()
+    in_use = [SOUNDBAR]
+    asked = _answering(client, in_use)
+    assert await client.async_read_settings()
+    assert asked == ["get.settings.data"]
+    assert client.sound_output == SOUNDBAR
+
+
+async def test_a_read_with_no_answer_is_reported_as_none():
+    client = _client()
+
+    async def request(request, params=None, timeout=5):
+        return None
+
+    client._request = request
+    assert not await client.async_read_settings()
+
+
+async def test_discovery_reads_the_output_again_for_an_unpushed_change(
+    setup_select,  # noqa: F811
+):
+    """Switched between two devices with the remote and nothing pushed."""
+    env = setup_select
+    entity, _, client = await _s90c_select(env)
+    env.clock[0] += 10
+    env.coordinator.emit(speakerSelect="external")
+    in_use = [QSYMPHONY]
+    asked = _answering(client, in_use)
+    await entity._async_discover()
+    assert asked == ["get.settings.data"]
+    assert entity.current_option == QSYMPHONY
+
+
+async def test_discovery_does_not_read_when_the_output_is_not_external(
+    setup_select,  # noqa: F811
+):
+    env = setup_select
+    entity, ip, client = await _s90c_select(env)
+    ip.async_get_speaker_select.return_value = "internal"
+    await entity.async_update()
+    asked = _answering(client, [SOUNDBAR])
+    await entity._async_discover()
+    assert asked == []
+
+
+async def test_a_fresh_read_ends_the_hold_of_a_switch_made_from_ha(
+    setup_select,  # noqa: F811
+):
+    """The TV never followed the switch: the read says what it is on."""
+    env = setup_select
+    entity, _, client = await _s90c_select(env)
+    await entity.async_select_option(QSYMPHONY)
+    env.clock[0] += 10
+    env.coordinator.emit(speakerSelect="external")
+    assert entity.current_option == QSYMPHONY  # held, nothing pushed yet
+    _answering(client, [SOUNDBAR])
+    await entity._async_discover()
+    assert entity.current_option == SOUNDBAR
+    env.clock[0] += 10
+    env.coordinator.emit(speakerSelect="external")
+    assert entity.current_option == SOUNDBAR
+
+
+async def test_a_read_started_before_a_switch_from_ha_does_not_end_its_hold(
+    setup_select,  # noqa: F811
+):
+    env = setup_select
+    entity, _, client = await _s90c_select(env)
+    env.clock[0] += 10
+    env.coordinator.emit(speakerSelect="external")
+
+    async def request(request, params=None, timeout=5):
+        # The switch from HA lands while the read is on the wire.
+        await entity.async_select_option(QSYMPHONY)
+        client._handle(_settings(SOUNDBAR))
+        return {"response": []}
+
+    client._request = request
+    await entity._async_discover()
+    assert entity.current_option == QSYMPHONY
