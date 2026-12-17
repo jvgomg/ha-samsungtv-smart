@@ -541,6 +541,9 @@ input in that list is now offered as a source under that name, after `TV` and
 TV, HDMI, PC, Apple TV (HDMI4), …apps…, Apple TV, …
 ```
 
+- **The inputs are offered once the TV's apps are known** (from the connection
+  or from the saved copy), so a name never changes meaning: until then the list
+  is `TV`, `HDMI` and whatever the apps give.
 - **An input and an app with the same title stay apart.** The app keeps its
   name (selecting `Apple TV` opened the app before, and still does); the input
   gets its port added, `Apple TV (HDMI4)`, and that is also what the current

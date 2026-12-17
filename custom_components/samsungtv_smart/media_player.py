@@ -898,8 +898,6 @@ TV_APP_ICON_URL = "samsungtv-smart-icon://"
 LOCAL_APP_LAUNCH_HOLD = 20.0
 # Input id in a source-list key: ST_HDMI3 / IP_HDMI3 / KEY_HDMI3 -> HDMI3.
 _SOURCE_KEY_ID = re.compile(r"^(?:ST|IP|KEY)_([A-Z]+[0-9]*)$")
-# An input of the TV's own list that is offered as a source: HDMI2, HDMI4.
-_LOCAL_INPUT_ID = re.compile(r"^HDMI[0-9]+$")
 
 
 class SamsungTVDevice(SamsungTVEntity, MediaPlayerEntity):
@@ -3076,6 +3074,13 @@ class SamsungTVDevice(SamsungTVEntity, MediaPlayerEntity):
             # read. The TV itself is always listed, so an empty list is never
             # "nothing plugged in".
             return
+        if not client.apps:
+            # The inputs are listed before the apps are (get.extsources is
+            # sent before get.apptiles), and an input sharing an app's title
+            # takes the port as a suffix. Offered now, "Apple TV" would be the
+            # input and turn into the app, with the input renamed, once the
+            # apps arrive. The apps come from this connection or the cache.
+            return
         prefix = "KEY"
         if (
             self._get_ip_control_client() is not None
@@ -3088,11 +3093,8 @@ class SamsungTVDevice(SamsungTVEntity, MediaPlayerEntity):
             for names in (source_list, self._app_list, self._channel_list)
             for name in names or ()
         }
-        for item in client.sources:
-            short_id = item.short_id
-            if not _LOCAL_INPUT_ID.match(short_id):
-                continue
-            name = item.title.strip() or short_id
+        for title, short_id in client.hdmi_inputs():
+            name = title.strip() or short_id
             if name.casefold() in taken:
                 name = f"{name} ({short_id})"
             if name.casefold() in taken:

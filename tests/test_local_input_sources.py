@@ -88,9 +88,15 @@ class _Log:
     info = warning = error = debug
 
 
-def _client(sources=None):
+def _client(sources=None, *, apps_known=True):
     client = bff.SamsungMobileBFF(None, "192.0.2.1", "t", lambda: True)
     client._ws = _FakeWS()
+    if apps_known:
+        # The home-screen apps, from this connection or the on-disk cache.
+        client.apps = tuple(
+            bff.AppTile(tile_id=f"d/webapp@{app_id}", title=title)
+            for title, app_id in S90C_APPS.items()
+        )
     client._handle(_msg("get.extsources", S90C_SOURCES if sources is None else sources))
     client.launched = []
 
@@ -157,6 +163,23 @@ def test_an_input_keeps_the_tvs_name_when_no_app_shares_it():
     apps = {name: app for name, app in S90C_APPS.items() if name != "Apple TV"}
     device = _device(_client(), apps=apps)
     assert device.source_list == ["TV", "HDMI", "PC", "Apple TV", *apps]
+
+
+def test_no_input_is_offered_until_the_tvs_apps_are_known():
+    """get.extsources is answered before get.apptiles: a name must not change.
+
+    With the apps unknown, "Apple TV" would be the input on HDMI4, and become
+    the app (the input then "Apple TV (HDMI4)") once the apps arrive.
+    """
+    client = _client(apps_known=False)
+    device = _device(client)
+    assert device.source_list == ["TV", "HDMI", *S90C_APPS]
+    client.apps = _client().apps
+    assert device.source_list == ["TV", "HDMI", "PC", BOX, *S90C_APPS]
+
+
+def test_the_client_yields_only_the_hdmi_inputs_by_title_and_short_id():
+    assert _client().hdmi_inputs() == (("PC", "HDMI2"), ("Apple TV", "HDMI4"))
 
 
 def test_two_inputs_with_one_title_are_both_offered():

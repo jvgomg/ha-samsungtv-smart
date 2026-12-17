@@ -35,6 +35,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import logging
+import re
 import ssl
 from typing import Any
 
@@ -74,6 +75,9 @@ _OCF_BY_SETTING_ID = {"FilmMaker": "FilmmakerMode"}
 # DynamicHDR ... FilmmakerModeHDR, and refuses the quick-settings spelling.
 _SETTING_ID_HDR_SUFFIX = "hdr"
 
+
+# The short id of an HDMI input: HDMI2, HDMI4.
+_HDMI_SHORT_ID = re.compile(r"^HDMI[0-9]+$")
 
 # Outcomes of SamsungMobileBFF.async_apply_setting.
 SETTING_APPLIED = "applied"
@@ -963,6 +967,14 @@ class SamsungMobileBFF:
         output's push is not measured on the S90C (QE65S90C, 23_PTM_QD_T09).
         """
         return await self._request("get.settings.data") is not None
+
+    def hdmi_inputs(self) -> tuple[tuple[str, str], ...]:
+        """The HDMI inputs the TV lists, as (title, short id): ("PC", "HDMI2")."""
+        return tuple(
+            (source.title, source.short_id)
+            for source in self.sources
+            if _HDMI_SHORT_ID.match(source.short_id)
+        )
 
     def find_source(self, *names: str) -> ExtSource | None:
         """The input whose short id (``HDMI3``) or title matches one of names."""
