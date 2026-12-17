@@ -33,6 +33,7 @@ from custom_components.samsungtv_smart.const import (
     CONF_IP_CONTROL_TOKEN,
     DATA_CFG,
     DATA_IP_CONTROL_STATE_COORDINATOR,
+    DATA_PICTURE_MODE_SETTLE,
     DOMAIN,
 )
 from homeassistant.components.number import SCAN_INTERVAL
@@ -183,6 +184,7 @@ async def tv_numbers(hass, monkeypatch):
         entity=entity,
         after=after,
         platform=platform,
+        settle=lambda: hass.data[DOMAIN][entry.entry_id][DATA_PICTURE_MODE_SETTLE],
     )
     await platform.async_reset()
     await hass.async_block_till_done(wait_background_tasks=True)
@@ -330,3 +332,49 @@ async def test_unloading_the_platform_stops_following_the_shared_poll(tv_numbers
     env.platform.config_entry._on_unload = []
 
     assert env.coordinator.listeners == []
+
+
+async def test_a_switch_made_from_home_assistant_starts_the_settle_time_at_once(
+    tv_numbers,
+):
+    """The picture mode select knows the moment; it need not wait for the poll."""
+    env = tv_numbers
+    env.tv.backlight = 6  # Standard's backlight under HDR
+    env.settle().switched("StandardHDR")
+
+    # A poll landing before the shared state poll has noticed anything.
+    env.tv.backlight = 45  # the other variant's, mid re-sync
+    before = list(env.tv.calls)
+    await env.entity("backlight").async_update_ha_state(True)
+    assert env.state("backlight") == "50"
+    assert env.tv.calls == before
+
+    env.tv.backlight = 6
+    await env.after(SETTLED)
+    assert env.state("backlight") == "6"
+
+
+async def test_the_shared_poll_noticing_a_switch_made_here_adds_no_second_read(
+    tv_numbers,
+):
+    env = tv_numbers
+    env.settle().switched("StandardHDR")
+    await env.after(VIDEO_SETTLED)
+    before = list(env.tv.calls)
+
+    env.coordinator.report("StandardHDR")
+    await env.after(VIDEO_SETTLED + SETTLED)
+
+    assert env.tv.calls == before
+
+
+async def test_unloading_the_platform_withdraws_the_settle_object(tv_numbers, hass):
+    env = tv_numbers
+    entry = env.platform.config_entry
+    assert DATA_PICTURE_MODE_SETTLE in hass.data[DOMAIN][entry.entry_id]
+
+    for unload in entry._on_unload or []:
+        unload()
+    entry._on_unload = []
+
+    assert DATA_PICTURE_MODE_SETTLE not in hass.data[DOMAIN][entry.entry_id]

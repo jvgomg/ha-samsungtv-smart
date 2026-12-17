@@ -50,6 +50,7 @@ from .const import (
     CONF_WS_NAME,
     DATA_ART_API,
     DATA_CFG,
+    DATA_PICTURE_MODE_SETTLE,
     DEFAULT_PORT,
     DOMAIN,
     WS_PREFIX,
@@ -119,7 +120,14 @@ async def async_setup_entry(
         # The backlight and the five picture sliders are kept per picture
         # mode, so both read again when the reported mode changes.
         picture_mode = PictureModeSettle(hass, entry.entry_id)
-        entry.async_on_unload(picture_mode.close)
+        entry_data = hass.data[DOMAIN][entry.entry_id]
+        entry_data[DATA_PICTURE_MODE_SETTLE] = picture_mode
+
+        def _unload_picture_mode() -> None:
+            picture_mode.close()
+            entry_data.pop(DATA_PICTURE_MODE_SETTLE, None)
+
+        entry.async_on_unload(_unload_picture_mode)
         # Backlight self-polls (single value, its own <field>Control getter that
         # works on all models); add it with update-before-add.
         async_add_entities(

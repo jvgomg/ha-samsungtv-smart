@@ -162,6 +162,20 @@ class PictureModeSettle:
             self._unsub = coordinator.async_add_listener(self._snapshot_changed)
             self._snapshot_changed()
 
+    def switched(self, mode: str) -> None:
+        """A picture mode switch made through this integration, ``mode`` echoed.
+
+        The picture mode select knows the moment and the value the TV echoed,
+        so the settle time starts now instead of when the state poll notices
+        (up to its 10 s interval later). A switch made with the remote can
+        only be seen by that poll, and is left to it.
+        """
+        if self._closed or not isinstance(mode, str) or not mode:
+            return
+        self._mode = mode
+        self._reread_due = True
+        self._start_timer()
+
     def hold(self) -> None:
         """Start the settle time after a write to a per-mode value."""
         if not self._closed:
